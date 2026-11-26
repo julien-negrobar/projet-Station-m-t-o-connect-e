@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Station météo connectée</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root {
+    --fond: #f4f6f8; --carte: #ffffff; --texte: #1d2733; --gris: #6b7785;
+    --temp: #e4572e; --lum: #f2a541; --ok: #2e9e5b; --alarme: #d62839;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--fond); color: var(--texte); }
+  header { padding: 24px 32px 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  h1 { margin: 0; font-size: 1.6rem; }
+  .statut { font-size: .9rem; color: var(--gris); }
+  .point { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--gris); margin-right: 6px; }
+  .point.actif { background: var(--ok); }
+  main { padding: 16px 32px 32px; display: grid; gap: 20px; }
+  .cartes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
+  .carte { background: var(--carte); border-radius: 14px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  .label { color: var(--gris); font-size: .9rem; margin-bottom: 8px; }
+  .valeur { font-size: 2.6rem; font-weight: 700; }
+  .unite { font-size: 1.2rem; color: var(--gris); font-weight: 400; }
+  #carteAlarme.ok { border-left: 6px solid var(--ok); }
+  #carteAlarme.alarme { border-left: 6px solid var(--alarme); background: #fdecee; }
+  #etatAlarme { font-size: 1.6rem; font-weight: 700; }
+  .ok #etatAlarme { color: var(--ok); }
+  .alarme #etatAlarme { color: var(--alarme); }
+  .seuil-form { display: flex; gap: 8px; margin-top: 10px; }
+  .seuil-form input { width: 80px; padding: 8px; font-size: 1rem; border: 1px solid #cdd3da; border-radius: 8px; }
+  .seuil-form button { padding: 8px 14px; font-size: 1rem; border: none; border-radius: 8px; background: var(--texte); color: #fff; cursor: pointer; }
+  #message { font-size: .85rem; margin-top: 6px; color: var(--gris); }
+  .graphiques { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; }
+  canvas { width: 100% !important; height: 280px !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Station météo connectée</h1>
+  <div class="statut"><span class="point" id="point"></span><span id="derniere">En attente de mesures…</span></div>
+</header>
+
+<main>
+  <section class="cartes">
+    <div class="carte">
+      <div class="label">Température</div>
+      <div class="valeur"><span id="temp">--</span> <span class="unite">°C</span></div>
+    </div>
+    <div class="carte">
+      <div class="label">Luminosité</div>
+      <div class="valeur"><span id="lum">--</span> <span class="unite">%</span></div>
+    </div>
+    <div class="carte">
+      <div class="label">Seuil d'alarme</div>
+      <div class="valeur"><span id="seuil">--</span> <span class="unite">°C</span></div>
+      <div class="seuil-form">
+        <input type="number" id="nouveauSeuil" min="20" max="40" value="30">
+        <button onclick="changerSeuil()">Appliquer</button>
+      </div>
+      <div id="message"></div>
+    </div>
+    <div class="carte ok" id="carteAlarme">
+      <div class="label">Alarme</div>
+      <div id="etatAlarme">Normal</div>
+    </div>
+  </section>
+
+  <section class="graphiques">
+    <div class="carte">
+      <div class="label">Historique de la température</div>
+      <canvas id="graphTemp"></canvas>
+    </div>
+    <div class="carte">
+      <div class="label">Historique de la luminosité</div>
+      <canvas id="graphLum"></canvas>
+    </div>
+  </section>
+</main>
+
+<script>
+const options = {
+  animation: false, responsive: true, maintainAspectRatio: false,
+  plugins: { legend: { position: "bottom" } },
+  scales: { x: { ticks: { maxTicksLimit: 8 } } }
+};
+
+const graphTemp = new Chart(document.getElementById("graphTemp"), {
+  type: "line",
+  data: { labels: [], datasets: [
+    { label: "Température (°C)", data: [], borderColor: "#e4572e", backgroundColor: "rgba(228,87,46,.1)", fill: true, tension: .3, pointRadius: 0 },
+    { label: "Seuil (°C)", data: [], borderColor: "#d62839", borderDash: [6, 4], pointRadius: 0 }
+  ]},
+  options
+});
+
+const graphLum = new Chart(document.getElementById("graphLum"), {
+  type: "line",
+  data: { labels: [], datasets: [
+    { label: "Luminosité (%)", data: [], borderColor: "#f2a541", backgroundColor: "rgba(242,165,65,.15)", fill: true, tension: .3, pointRadius: 0 }
+  ]},
+  options: { ...options, scales: { ...options.scales, y: { min: 0, max: 100 } } }
+});
+
+async function actualiser() {
+  try {
+    const rep = await fetch("/api/mesures");
+    const mesures = await rep.json();
+    if (mesures.length === 0) return;
+
+    const d = mesures[mesures.length - 1];
+    document.getElementById("temp").textContent = d.temperature;
+    document.getElementById("lum").textContent = d.luminosite;
+    document.getElementById("seuil").textContent = d.seuil;
+    document.getElementById("derniere").textContent = "Dernière mesure : " + d.date.split(" ")[1];
+
+    // Point vert si la dernière mesure date de moins de 10 s
+    const age = (Date.now() - new Date(d.date.replace(" ", "T"))) / 1000;
+    document.getElementById("point").classList.toggle("actif", age < 10);
+
+    const alarme = d.temperature > d.seuil;
+    const carte = document.getElementById("carteAlarme");
+    carte.className = "carte " + (alarme ? "alarme" : "ok");
+    document.getElementById("etatAlarme").textContent = alarme ? "ALARME : seuil dépassé" : "Normal";
+
+    const heures = mesures.map(m => m.date.split(" ")[1]);
+    graphTemp.data.labels = heures;
+    graphTemp.data.datasets[0].data = mesures.map(m => m.temperature);
+    graphTemp.data.datasets[1].data = mesures.map(m => m.seuil);
+    graphTemp.update();
+    graphLum.data.labels = heures;
+    graphLum.data.datasets[0].data = mesures.map(m => m.luminosite);
+    graphLum.update();
+  } catch (e) {
+    document.getElementById("derniere").textContent = "Serveur injoignable";
+    document.getElementById("point").classList.remove("actif");
+  }
+}
+
+async function changerSeuil() {
+  const valeur = parseInt(document.getElementById("nouveauSeuil").value);
+  const msg = document.getElementById("message");
+  const rep = await fetch("/api/seuil", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seuil: valeur })
+  });
+  const res = await rep.json();
+  msg.textContent = res.ok ? "Seuil envoyé au micro:bit" : res.erreur;
+}
+
+actualiser();
+setInterval(actualiser, 2000);
+</script>
+</body>
+</html>
