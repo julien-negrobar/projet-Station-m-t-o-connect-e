@@ -34,13 +34,32 @@
   #message { font-size: .85rem; margin-top: 6px; color: var(--gris); }
   .graphiques { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; }
   canvas { width: 100% !important; height: 280px !important; }
+  .btn-son { padding: 8px 14px; font-size: .9rem; border: 1px solid #cdd3da; border-radius: 8px; background: #fff; cursor: pointer; }
+  .btn-son.actif { background: var(--texte); color: #fff; border-color: var(--texte); }
+  #banniere { display: none; margin: 0 32px; padding: 16px 20px; border-radius: 12px; background: var(--alarme); color: #fff;
+              font-weight: 600; align-items: center; justify-content: space-between; gap: 12px; animation: pulse 1s infinite; }
+  #banniere.visible { display: flex; }
+  #banniere button { padding: 8px 14px; border: 2px solid #fff; border-radius: 8px; background: transparent; color: #fff; font-weight: 600; cursor: pointer; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(214,40,57,.6); } 50% { box-shadow: 0 0 0 10px rgba(214,40,57,0); } }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e6e9ed; }
+  th { color: var(--gris); font-weight: 600; }
+  .vide { color: var(--gris); font-style: italic; }
 </style>
 </head>
 <body>
 <header>
   <h1>Station météo connectée</h1>
-  <div class="statut"><span class="point" id="point"></span><span id="derniere">En attente de mesures…</span></div>
+  <div class="statut">
+    <span class="point" id="point"></span><span id="derniere">En attente de mesures…</span>
+    &nbsp; <button class="btn-son" id="btnSon" onclick="activerSon()">🔇 Activer le son d'alarme</button>
+  </div>
 </header>
+
+<div id="banniere">
+  <span id="texteBanniere">⚠ Alarme : la température a atteint le seuil</span>
+  <button onclick="acquitter()">Acquitter</button>
+</div>
 
 <main>
   <section class="cartes">
@@ -56,7 +75,7 @@
       <div class="label">Seuil d'alarme</div>
       <div class="valeur"><span id="seuil">--</span> <span class="unite">°C</span></div>
       <div class="seuil-form">
-        <input type="number" id="nouveauSeuil" min="20" max="40" value="30">
+        <input type="number" id="nouveauSeuil" min="10" max="40" value="30">
         <button onclick="changerSeuil()">Appliquer</button>
       </div>
       <div id="message"></div>
@@ -76,6 +95,14 @@
       <div class="label">Historique de la luminosité</div>
       <canvas id="graphLum"></canvas>
     </div>
+  </section>
+
+  <section class="carte">
+    <div class="label">Journal des alarmes</div>
+    <table>
+      <thead><tr><th>Début</th><th>Fin</th><th>Température max</th><th>Seuil</th></tr></thead>
+      <tbody id="journal"><tr><td colspan="4" class="vide">Aucune alarme pour le moment</td></tr></tbody>
+    </table>
   </section>
 </main>
 
@@ -119,10 +146,12 @@ async function actualiser() {
     const age = (Date.now() - new Date(d.date.replace(" ", "T"))) / 1000;
     document.getElementById("point").classList.toggle("actif", age < 10);
 
-    const alarme = d.temperature > d.seuil;
+    const alarme = d.temperature >= d.seuil;
     const carte = document.getElementById("carteAlarme");
     carte.className = "carte " + (alarme ? "alarme" : "ok");
-    document.getElementById("etatAlarme").textContent = alarme ? "ALARME : seuil dépassé" : "Normal";
+    document.getElementById("etatAlarme").textContent = alarme ? "ALARME : seuil atteint" : "Normal";
+    gererAlarme(alarme, d);
+    afficherJournal(mesures);
 
     const heures = mesures.map(m => m.date.split(" ")[1]);
     graphTemp.data.labels = heures;
@@ -147,6 +176,95 @@ async function changerSeuil() {
   });
   const res = await rep.json();
   msg.textContent = res.ok ? "Seuil envoyé au micro:bit" : res.erreur;
+}
+
+// ---------- Alarme : son, bannière, notification ----------
+let audio = null;        // contexte audio (le navigateur exige un clic pour l'activer)
+let sirene = null;       // minuterie de la sirène
+let enAlarme = false;
+let acquittee = false;
+
+function activerSon() {
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  const btn = document.getElementById("btnSon");
+  btn.textContent = "🔔 Son d'alarme activé";
+  btn.classList.add("actif");
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  bip(880, 0.15); // petit bip de confirmation
+}
+
+function bip(freq, duree) {
+  if (!audio) return;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  osc.type = "square";
+  osc.frequency.value = freq;
+  gain.gain.value = 0.15;
+  osc.connect(gain).connect(audio.destination);
+  osc.start();
+  osc.stop(audio.currentTime + duree);
+}
+
+function demarrerSirene() {
+  if (sirene) return;
+  let haut = true;
+  sirene = setInterval(() => { bip(haut ? 1046 : 784, 0.35); haut = !haut; }, 400);
+}
+
+function arreterSirene() {
+  clearInterval(sirene);
+  sirene = null;
+}
+
+function gererAlarme(alarme, d) {
+  const banniere = document.getElementById("banniere");
+  if (alarme && !enAlarme) {
+    // Début d'une nouvelle alarme
+    enAlarme = true;
+    acquittee = false;
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification("Station météo : alarme", { body: `Température ${d.temperature} °C (seuil ${d.seuil} °C)` });
+    }
+  }
+  if (!alarme && enAlarme) {
+    enAlarme = false;
+    acquittee = false;
+  }
+  document.getElementById("texteBanniere").textContent =
+    `⚠ Alarme : température ${d.temperature} °C, seuil ${d.seuil} °C atteint`;
+  banniere.classList.toggle("visible", enAlarme && !acquittee);
+  if (enAlarme && !acquittee) demarrerSirene(); else arreterSirene();
+  document.title = enAlarme ? "⚠ ALARME - Station météo" : "Station météo connectée";
+}
+
+function acquitter() {
+  acquittee = true;
+  arreterSirene();
+  document.getElementById("banniere").classList.remove("visible");
+}
+
+// Reconstitue les périodes d'alarme à partir de l'historique
+function afficherJournal(mesures) {
+  const periodes = [];
+  let p = null;
+  for (const m of mesures) {
+    if (m.temperature >= m.seuil) {
+      if (!p) { p = { debut: m.date, fin: null, max: m.temperature, seuil: m.seuil }; periodes.push(p); }
+      p.max = Math.max(p.max, m.temperature);
+    } else if (p) {
+      p.fin = m.date;
+      p = null;
+    }
+  }
+  const tbody = document.getElementById("journal");
+  if (periodes.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" class="vide">Aucune alarme pour le moment</td></tr>';
+    return;
+  }
+  tbody.innerHTML = periodes.reverse().slice(0, 10).map(a =>
+    `<tr><td>${a.debut}</td><td>${a.fin ? a.fin : "<b>en cours</b>"}</td><td>${a.max} °C</td><td>${a.seuil} °C</td></tr>`
+  ).join("");
 }
 
 actualiser();

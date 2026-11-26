@@ -4,8 +4,8 @@
 from microbit import *
 import music
 
-SEUIL_MIN, SEUIL_MAX = 20, 40
-PERIODE = 10000 # ms
+SEUIL_MIN, SEUIL_MAX = 10, 40
+PERIODE = 5000  # ms
 seuil = 30
 dernier = running_time()
 
@@ -43,9 +43,10 @@ while True:
         # Envoi au Raspberry : temperature;luminosite;seuil
         print("{};{};{}".format(temp, luminosite, seuil))
 
-        if temp > seuil:
-            display.show(Image.NO)
-            music.pitch(988, 300, wait=False)
+        if temp >= seuil:
+            # Alarme : sirène à deux tons + croix clignotante
+            display.show([Image.NO, Image("00000:" * 5)], delay=250, loop=True, wait=False)
+            music.play(["C6:2", "G5:2", "C6:2", "G5:2", "C6:2", "G5:2"], wait=False)
         else:
             display.scroll(str(temp) + "C", wait=False)
 

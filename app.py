@@ -92,8 +92,8 @@ def api_mesures():
 @app.route("/api/seuil", methods=["POST"])
 def api_seuil():
     valeur = int(request.json.get("seuil", 0))
-    if not 20 <= valeur <= 40:
-        return jsonify({"ok": False, "erreur": "Le seuil doit être entre 20 et 40 °C"}), 400
+    if not 10 <= valeur <= 40:
+        return jsonify({"ok": False, "erreur": "Le seuil doit être entre 10 et 40 °C"}), 400
     if ser is None:
         return jsonify({"ok": False, "erreur": "Micro:bit non connecté"}), 503
     ser.write(f"S{valeur}\n".encode())
